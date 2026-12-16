@@ -9,7 +9,8 @@ import torch
 from sklearn.model_selection import StratifiedGroupKFold
 from torch.utils.data import Dataset
 
-from .preprocess import prepare_sequence
+from .preprocess import (PREPROCESS_DEFAULTS, interpolate_missing, mask_low_confidence,
+                         prepare_sequence, resample, select_joints)
 
 
 @dataclass(frozen=True)
@@ -92,17 +93,50 @@ def samples_from_json(items: list[dict]) -> list[Sample]:
 class PoseSequenceDataset(Dataset):
     """Loads every clip into memory and returns ((T, features) tensor, label)."""
 
-    def __init__(self, samples: list[Sample], pre: dict, augment: dict | None = None, seed: int = 0):
+    def __init__(self, samples: list[Sample], pre: dict, augment: dict | None = None, seed: int = 0,
+                 cache_preprocess: bool = False):
         self.samples = samples
         self.clips = [load_clip(s.path) for s in samples]
         self.pre = pre
         self.augment = augment
         self.rng = np.random.default_rng(seed)
+        self.cached = None
+        if cache_preprocess:
+            if augment and (augment.get("crop_min", 1.0) != 1.0 or augment.get("flip_prob", 0.0) != 0.0):
+                raise ValueError("cache_preprocess supports noise augmentation only (crop_min=1, flip_prob=0)")
+            settings = {**PREPROCESS_DEFAULTS, **pre}
+            self.cached = []
+            for kpts, size in self.clips:
+                x = prepare_sequence(kpts, pre, frame_size=size)
+                vis = None
+                if augment:
+                    masked = mask_low_confidence(kpts, settings["conf_thr"])
+                    masked, _, _ = select_joints(masked, settings["joints"])
+                    if settings["interpolate"]:
+                        masked = interpolate_missing(masked, settings["max_missing"])
+                    vis = resample(masked, settings["seq_len"])[..., 2] > 0
+                self.cached.append((x, vis, len(kpts)))
 
     def __len__(self) -> int:
         return len(self.samples)
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, int]:
+        if self.cached is not None:
+            x, vis, n_frames = self.cached[i]
+            x = x.copy()
+            if self.augment:
+                # Match prepare_sequence's RNG draws for the identity crop and flip.
+                if n_frames > 1:
+                    self.rng.uniform(1.0, 1.0)
+                    self.rng.integers(0, 1)
+                self.rng.random()
+                std = self.augment.get("noise_std", 0.0)
+                if std > 0:
+                    channels = 3 if self.pre.get("use_conf", PREPROCESS_DEFAULTS["use_conf"]) else 2
+                    joints = vis.shape[1]
+                    xy = x[:, :joints * channels].reshape(len(x), joints, channels)[..., :2]
+                    xy += self.rng.normal(0.0, std, xy.shape).astype(np.float32) * vis[..., None]
+            return torch.from_numpy(x), self.samples[i].label
         kpts, size = self.clips[i]
         x = prepare_sequence(kpts, self.pre, self.augment, self.rng, size)
         return torch.from_numpy(x), self.samples[i].label

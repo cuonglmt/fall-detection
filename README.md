@@ -12,6 +12,39 @@ video ─► pose 2D ─► 15 khớp (x, y) ─► nội suy khớp thiếu ─
 
 **Báo cáo kết quả:** [BAO_CAO.md](BAO_CAO.md) (sinh lại bằng `python scripts/make_report.py`).
 
+**Đối chiếu chỉ số hiện tại, phân biệt fold 0 và test gộp 5 fold:**
+[Bảng chỉ số thống nhất](docs/BANG_CHI_SO_THONG_NHAT.md).
+
+**Thông số và chỉ số của ba phương án LSTM/Transformer/TCN:**
+[Bảng tổng hợp cùng ngưỡng 0.5, train/valid/test và cấu hình](docs/THONG_SO_LSTM_TRANSFORMER_TCN.md).
+
+**Chọn model webcam sau các lần thử thực tế:**
+[So sánh ba checkpoint, test gộp năm fold và mẫu ghi kết quả webcam](docs/SO_SANH_3_MODEL_DE_CHON_WEBCAM.md).
+
+**Thử sửa pose cho LSTM ngày 20/11/2026:**
+[Kết quả validation và giữ nguyên bản webcam cũ](docs/KET_QUA_THU_SUA_POSE_LSTM.md).
+
+**Logic chất lượng pose ngày 27/11/2026:**
+[Trạng thái mất dấu, phục hồi và xác nhận cảnh báo](docs/WEBCAM_CHAT_LUONG_POSE.md).
+[Mốc khôi phục trước thay đổi](docs/MOC_KHOI_PHUC_WEBCAM_20261127.md).
+
+**Huấn luyện lại và tìm kiếm tham số cho 6 mô hình:** [Thông số và kết quả](docs/THONG_SO_TOI_UU_MODELS.md).
+Chạy `python scripts/optimize_models.py --pose-dir data/poses/urfd_all_s10` để tìm kiếm trên cùng một
+split theo video; cấu hình được chọn lưu trong `configs/optimized/`, checkpoint trong `runs/tuning_20261119/final/`.
+
+**Sửa kiến trúc V2 và so sánh trực tiếp 5-fold theo video:** [Báo cáo trước/sau](docs/SO_SANH_KIEN_TRUC_V2.md).
+Chạy `python scripts/compare_architectures.py`; cấu hình cuối ở `configs/architecture_v2/`.
+
+**Tối ưu riêng LSTM với nested validation và test theo video:** [Validation/test và thông số](docs/TOI_UU_LSTM_VALID_TEST.md).
+Chạy `python scripts/optimize_lstm.py`; cấu hình xuất ở `configs/lstm_tuned_20261119.yaml`,
+checkpoint có test cụ thể ở `runs/lstm_nested_20261119/final/` (fold 0 được quy định trước).
+
+**Tối ưu Transformer và TCN với cùng nested validation/test theo video:**
+[Báo cáo chung và thông số](docs/TOI_UU_TRANSFORMER_TCN.md),
+[Transformer](docs/TOI_UU_TRANSFORMER_VALID_TEST.md), [TCN](docs/TOI_UU_TCN_VALID_TEST.md).
+Chạy `python scripts/optimize_temporal.py --model transformer` hoặc `--model tcn`;
+cấu hình xuất ở `configs/<model>_tuned_20261119.yaml`, checkpoint ở `runs/<model>_nested_20261119/final/`.
+
 Bài tham khảo trước đó (Juraev et al., IEEE Access 2022: Transformer, 4 lớp hành động, dữ liệu tổng hợp) vẫn được
 giữ làm **baseline mở rộng** trong [configs/juraev2022.yaml](configs/juraev2022.yaml).
 
@@ -94,6 +127,12 @@ python -m falldet.summarize runs/lin2021 --csv results.csv
 ```
 
 ### 5. Demo
+
+**Bộ webcam cập nhật ngày 27/11/2026:** kiểm tra chất lượng BODY15, hiển thị mất dấu và thu lại chuỗi 3,3 giây khi phục hồi.
+Xem [logic chất lượng pose](docs/WEBCAM_CHAT_LUONG_POSE.md). Mở `run_webcam.cmd` (Transformer mặc định),
+hoặc `run_webcam_lstm.cmd` / `run_webcam_tcn.cmd` để chọn model.
+[Khôi phục bản trước thay đổi](docs/MOC_KHOI_PHUC_WEBCAM_20261127.md).
+
 ```bash
 python -m falldet.demo --run runs/lstm --source video.mp4 --save out.mp4
 python -m falldet.demo --run runs/lstm --source 0                        # webcam
