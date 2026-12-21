@@ -8,6 +8,18 @@ from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_f
 FALL_CLASSES = ("fall", "falling_down")
 
 
+def predicted_labels(probs: np.ndarray, classes: list[str], threshold: float | None = None) -> np.ndarray:
+    """Use an explicitly calibrated binary fall threshold, or legacy argmax."""
+    if threshold is None:
+        return probs.argmax(1)
+    if len(classes) != 2 or not 0 <= threshold <= 1:
+        raise ValueError("A fall threshold requires two classes and a value in [0,1]")
+    fall = next((classes.index(c) for c in FALL_CLASSES if c in classes), None)
+    if fall is None:
+        raise ValueError("No fall class for calibrated threshold")
+    return np.where(probs[:, fall] >= threshold, fall, 1 - fall)
+
+
 def classification_metrics(y_true, y_pred, classes: list[str]) -> dict:
     """Accuracy, weighted precision / recall / F1, and, when a fall class exists,
     sensitivity (Eq. 21: falls detected as falls) and specificity (Eq. 22: non-falls

@@ -13,7 +13,7 @@ from pathlib import Path
 from torch.utils.data import DataLoader
 
 from .dataset import PoseSequenceDataset, samples_from_json, scan_pose_dir
-from .metrics import classification_metrics, format_metrics
+from .metrics import classification_metrics, format_metrics, predicted_labels
 from .models import load_checkpoint
 from .train import predict, resolve_device
 
@@ -25,6 +25,7 @@ def main() -> None:
     ap.add_argument("--pose-dir", nargs="+", help="evaluate every clip in these dirs instead of the run's test split")
     ap.add_argument("--json", help="also write the metrics here")
     ap.add_argument("--device", default="auto")
+    ap.add_argument("--threshold", type=float, help="override the checkpoint's binary fall threshold")
     args = ap.parse_args()
 
     run = Path(args.run)
@@ -38,7 +39,10 @@ def main() -> None:
             samples = samples_from_json(json.load(f)["test"])
     ds = PoseSequenceDataset(samples, pre)
     y_true, probs = predict(model, DataLoader(ds, batch_size=256), device)
-    metrics = classification_metrics(y_true, probs.argmax(1), classes)
+    threshold = args.threshold if args.threshold is not None else meta.get("decision_threshold")
+    metrics = classification_metrics(y_true, predicted_labels(probs, classes, threshold), classes)
+    if threshold is not None:
+        print(f"fall threshold {threshold:.4f}")
     print(f"{len(ds)} clips\n" + format_metrics(metrics, classes))
     if args.json:
         Path(args.json).parent.mkdir(parents=True, exist_ok=True)

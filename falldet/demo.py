@@ -43,9 +43,12 @@ def main() -> None:
     ap.add_argument("--device", default="auto")
     ap.add_argument("--window-sec", type=float, default=None,
                     help="seconds of poses per prediction (default: seq_len frames of the model)")
+    ap.add_argument("--window-frames", type=int, default=None,
+                    help="fixed number of recent camera frames per prediction; overrides --window-sec")
     ap.add_argument("--stride", type=int, default=5)
     ap.add_argument("--fall-class", default=None, help="default: 'fall' or 'falling_down'")
-    ap.add_argument("--fall-thr", type=float, default=0.7)
+    ap.add_argument("--fall-thr", type=float, default=None,
+                    help="override checkpoint threshold (legacy checkpoints: 0.7)")
     ap.add_argument("--consecutive", type=int, default=2)
     ap.add_argument("--hold-sec", type=float, default=3.0, help="keep the alert banner on screen")
     ap.add_argument("--save", help="write the annotated video here")
@@ -55,6 +58,8 @@ def main() -> None:
     device = resolve_device(args.device)
     model, meta = load_checkpoint(f"{args.run}/{args.checkpoint}", device)
     classes, pre = meta["classes"], meta["preprocess"]
+    if args.fall_thr is None:
+        args.fall_thr = meta.get("decision_threshold", 0.7)
     args.fall_class = args.fall_class or next((c for c in FALL_CLASSES if c in classes), None)
     if args.fall_class not in classes:
         raise SystemExit(f"--fall-class {args.fall_class!r} not in model classes {classes}")
@@ -66,7 +71,11 @@ def main() -> None:
     if not cap.isOpened():
         raise SystemExit(f"Cannot open source {args.source}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    window = deque(maxlen=int(round(args.window_sec * fps)) if args.window_sec else pre["seq_len"])
+    if args.window_frames is not None and args.window_frames < 1:
+        ap.error("--window-frames must be positive")
+    window_size = (args.window_frames if args.window_frames is not None else
+                   int(round(args.window_sec * fps)) if args.window_sec else pre["seq_len"])
+    window = deque(maxlen=window_size)
     writer = None
 
     label, prob, streak, alert_until, frame_idx = "...", 0.0, 0, -1.0, 0
@@ -77,7 +86,7 @@ def main() -> None:
             break
         kpts = estimator(frame)
         window.append(kpts)
-        if frame_idx % args.stride == 0 and len(window) >= window.maxlen // 2:
+        if frame_idx % args.stride == 0 and len(window) >= window.maxlen:
             x = prepare_sequence(np.stack(window), pre, frame_size=(frame.shape[1], frame.shape[0]))
             with torch.no_grad():
                 probs = torch.softmax(model(torch.from_numpy(x)[None].to(device)), 1)[0].cpu().numpy()

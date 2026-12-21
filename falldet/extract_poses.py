@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import csv
 from pathlib import Path
+from zipfile import BadZipFile
 
 import cv2
 import numpy as np
@@ -29,6 +30,23 @@ from tqdm import tqdm
 from .pose import YoloPoseEstimator, load_alphapose_json
 
 VIDEO_EXTS = {".mp4", ".avi", ".mov", ".mkv", ".mpg", ".mpeg"}
+
+
+def valid_pose_file(path: Path) -> bool:
+    """Do not mistake a file left by an interrupted write for a completed clip."""
+    if not path.is_file():
+        return False
+    try:
+        with np.load(path) as z:
+            if not {"keypoints", "fps", "size", "group", "source"}.issubset(z.files):
+                return False
+            kpts = z["keypoints"]
+            size = np.asarray(z["size"])
+            return (kpts.ndim == 3 and kpts.shape[1:] == (17, 3) and bool(np.isfinite(kpts).all())
+                    and size.shape == (2,) and bool((size > 0).all())
+                    and bool(np.isfinite(z["fps"]).all()) and bool((z["fps"] > 0).all()))
+    except (OSError, ValueError, KeyError, EOFError, BadZipFile):
+        return False
 
 
 def video_info(path: Path) -> tuple[float, tuple[int, int]]:
@@ -144,7 +162,7 @@ def main() -> None:
             start, end = to_frames(seg, fps)
             name = seg.get("name") or f"{stem}_{start}_{end}"
             out_path = out_root / seg["split"] / seg["label"] / f"{name}.npz"
-            if args.overwrite or not out_path.exists():
+            if args.overwrite or not valid_pose_file(out_path):
                 jobs.append((seg, start, end, out_path))
         if not jobs:
             continue
@@ -167,8 +185,11 @@ def main() -> None:
                 short += 1
                 continue
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            np.savez_compressed(out_path, keypoints=clip.astype(np.float32), fps=fps / step,
-                                size=np.array(size), group=seg["group"], source=str(entry["video"]))
+            temporary = out_path.with_suffix(".npz.part")
+            with open(temporary, "wb") as f:
+                np.savez_compressed(f, keypoints=clip.astype(np.float32), fps=fps / step,
+                                    size=np.array(size), group=seg["group"], source=str(entry["video"]))
+            temporary.replace(out_path)
             written += 1
     print(f"Wrote {written} pose clips to {out_root}"
           + (f"; {missing} videos not found" if missing else "")
