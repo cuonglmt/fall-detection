@@ -5,12 +5,90 @@ Dự án tái hiện và mở rộng bài báo tham khảo chính:
 > C.-B. Lin, Z. Dong, W.-K. Kuan, Y.-F. Huang, *"A Framework for Fall Detection Based on OpenPose Skeleton
 > and LSTM/GRU Models"*, Applied Sciences, 11(1), 329, 2021. DOI: 10.3390/app11010329
 
+## Hướng dẫn chạy nhanh (Bản chốt cuối: LSTM-64 53 đặc trưng + OpenVINO 30 FPS)
+
+### 1. Cài đặt môi trường (Windows PowerShell)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install -e ".[dev]" openvino
 ```
-video ─► pose 2D ─► 15 khớp (x, y) ─► nội suy khớp thiếu ─► RP-normalization ─► RNN / LSTM / GRU ─► fall / no_fall
-        (YOLO-pose)   (Sec. 2.3.2)      (Sec. 2.3.3, tùy chọn)   (Eq. 2–7)            (1 lớp ẩn, Fig. 13)
+*(Nếu dùng Linux/macOS: thay `.\.venv\Scripts\Activate.ps1` bằng `source .venv/bin/activate`. Máy có GPU NVIDIA có thể cài bản PyTorch CUDA tại pytorch.org.)*
+
+### 2. Kiểm tra nhanh model & bộ webcam
+```powershell
+.\.venv\Scripts\python.exe scripts\launch_improved_webcam.py --check-all
+.\.venv\Scripts\python.exe -m pytest tests\test_improved_webcam.py tests\test_diagnostic_recorder.py -q
+```
+Hoặc nhấn đúp `check_webcam_models.cmd` trên Windows.
+
+### 3. Chạy Demo Webcam thời gian thực (30 FPS, còi báo động & tự lưu ảnh)
+- **Cách nhanh nhất (Windows):** Nhấn đúp `run_webcam.cmd` (mặc định dùng **LSTM-64 sau cải tiến**, OpenVINO FP16 trên Intel iGPU; lần đầu biên dịch OpenVINO mất ~25–30s).
+- **Chạy bằng lệnh PowerShell:**
+```powershell
+# Chạy webcam mặc định (source 0, LSTM-64, 30 FPS, có còi + lưu ảnh vào alerts/)
+.\.venv\Scripts\python.exe scripts\launch_improved_webcam.py
+
+# Ghi lại video demo có khung xương & cảnh báo ra file .mp4
+.\.venv\Scripts\python.exe scripts\launch_improved_webcam.py --save demo_webcam.mp4
+
+# Chạy trên một file video có sẵn
+.\.venv\Scripts\python.exe scripts\launch_improved_webcam.py --source path/to/video.mp4
+
+# Đổi model (lstm | transformer | tcn | ensemble) hoặc chạy pose trên CPU nếu không có Intel iGPU
+.\.venv\Scripts\python.exe scripts\launch_improved_webcam.py --model lstm --pose-device cpu
+```
+- Nhấn **`q`** hoặc **`Esc`** trên cửa sổ video để dừng. Ảnh chụp khi có `FALL DETECTED` tự lưu vào thư mục `alerts/`.
+
+### 4. Huấn luyện lại bản cải tiến (URFD + OmniFall, 53 đặc trưng) & kiểm thử tự động
+```powershell
+.\.venv\Scripts\python.exe scripts\train_group1.py
+.\.venv\Scripts\python.exe scripts\verify_improved_bundle.py
+```
+Chi tiết toàn bộ các cải tiến so với bản gốc: xem [docs/TONG_HOP_CAI_TIEN.md](docs/TONG_HOP_CAI_TIEN.md).
+
+---
+
+```
+video ─► pose 2D ─► 15 khớp (x', y', c) ─► chuẩn hóa tâm hông 2,5L + 8 đặc trưng ─► LSTM-64 (53 chiều) ─► fall / no_fall
+        (YOLO11n-pose)    (BODY15)               (bất biến góc quay & 16:9)          (EMA + hysteresis)
 ```
 
 **Báo cáo kết quả:** [BAO_CAO.md](BAO_CAO.md) (sinh lại bằng `python scripts/make_report.py`).
+
+**Đối chiếu chỉ số hiện tại, phân biệt fold 0 và test gộp 5 fold:**
+[Bảng chỉ số thống nhất](docs/BANG_CHI_SO_THONG_NHAT.md).
+
+**Thông số và chỉ số của ba phương án LSTM/Transformer/TCN:**
+[Bảng tổng hợp cùng ngưỡng 0.5, train/valid/test và cấu hình](docs/THONG_SO_LSTM_TRANSFORMER_TCN.md).
+
+**Chọn model webcam sau các lần thử thực tế:**
+[So sánh ba checkpoint, test gộp năm fold và mẫu ghi kết quả webcam](docs/SO_SANH_3_MODEL_DE_CHON_WEBCAM.md).
+
+**Thử sửa pose cho LSTM ngày 20/11/2026:**
+[Kết quả validation và giữ nguyên bản webcam cũ](docs/KET_QUA_THU_SUA_POSE_LSTM.md).
+
+**Logic chất lượng pose ngày 27/11/2026:**
+[Trạng thái mất dấu, phục hồi và xác nhận cảnh báo](docs/WEBCAM_CHAT_LUONG_POSE.md).
+[Mốc khôi phục trước thay đổi](docs/MOC_KHOI_PHUC_WEBCAM_20261127.md).
+
+**Huấn luyện lại và tìm kiếm tham số cho 6 mô hình:** [Thông số và kết quả](docs/THONG_SO_TOI_UU_MODELS.md).
+Chạy `python scripts/optimize_models.py --pose-dir data/poses/urfd_all_s10` để tìm kiếm trên cùng một
+split theo video; cấu hình được chọn lưu trong `configs/optimized/`, checkpoint trong `runs/tuning_20261119/final/`.
+
+**Sửa kiến trúc V2 và so sánh trực tiếp 5-fold theo video:** [Báo cáo trước/sau](docs/SO_SANH_KIEN_TRUC_V2.md).
+Chạy `python scripts/compare_architectures.py`; cấu hình cuối ở `configs/architecture_v2/`.
+
+**Tối ưu riêng LSTM với nested validation và test theo video:** [Validation/test và thông số](docs/TOI_UU_LSTM_VALID_TEST.md).
+Chạy `python scripts/optimize_lstm.py`; cấu hình xuất ở `configs/lstm_tuned_20261119.yaml`,
+checkpoint có test cụ thể ở `runs/lstm_nested_20261119/final/` (fold 0 được quy định trước).
+
+**Tối ưu Transformer và TCN với cùng nested validation/test theo video:**
+[Báo cáo chung và thông số](docs/TOI_UU_TRANSFORMER_TCN.md),
+[Transformer](docs/TOI_UU_TRANSFORMER_VALID_TEST.md), [TCN](docs/TOI_UU_TCN_VALID_TEST.md).
+Chạy `python scripts/optimize_temporal.py --model transformer` hoặc `--model tcn`;
+cấu hình xuất ở `configs/<model>_tuned_20261119.yaml`, checkpoint ở `runs/<model>_nested_20261119/final/`.
 
 Bài tham khảo trước đó (Juraev et al., IEEE Access 2022: Transformer, 4 lớp hành động, dữ liệu tổng hợp) vẫn được
 giữ làm **baseline mở rộng** trong [configs/juraev2022.yaml](configs/juraev2022.yaml).
@@ -94,12 +172,15 @@ python -m falldet.summarize runs/lin2021 --csv results.csv
 ```
 
 ### 5. Demo
+
+**Bộ webcam bản chốt (`webcam_ready/20261202_improved/`):** chạy `YOLO11n-pose` OpenVINO FP16 đạt 30 FPS trên iGPU Intel, kiểm tra chất lượng BODY15 (`ObservationGuard` với khoảng chịu lỗi ngắn `0,25s`), nội suy tuyến tính khe hở nhỏ, làm mượt `EMA` + ngưỡng trễ `hysteresis`, phát còi báo động và tự lưu ảnh cảnh báo vào `alerts/`.
+Mở `run_webcam.cmd` (**LSTM-64 mặc định**), hoặc `run_webcam_transformer.cmd` / `run_webcam_tcn.cmd` để đổi model.
+
 ```bash
-python -m falldet.demo --run runs/lstm --source video.mp4 --save out.mp4
-python -m falldet.demo --run runs/lstm --source 0                        # webcam
+python scripts/launch_improved_webcam.py --source video.mp4 --save out.mp4
+python scripts/launch_improved_webcam.py --source 0                        # webcam 30 FPS
 ```
-Mỗi `--stride` khung, `seq_len` (100) khung gần nhất được phân loại; cảnh báo **FALL DETECTED** khi `--consecutive`
-lần liên tiếp xác suất `fall` ≥ `--fall-thr`.
+Trên webcam, mỗi `0,2s` cửa sổ trượt 100 khung (`3,3s`) được phân loại; cảnh báo **FALL DETECTED** kích hoạt khi `2` lượt liên tiếp có `P(ema) >= 0,50`.
 
 ## Khác biệt so với bài báo & lựa chọn thiết kế
 
